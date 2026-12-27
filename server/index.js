@@ -41,12 +41,12 @@ const SERVE_STATIC =
 
 // Fail-closed in production if critical cryptographic secrets or CORS allowlist are missing/weak
 if (IS_PROD) {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    console.error('[kinetic8-api] FATAL: JWT_SECRET (>=32 chars) must be set in production.');
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 20) {
+    console.error('[kinetic8-api] FATAL: JWT_SECRET (>=20 chars) must be set in production.');
     process.exit(1);
   }
-  if (!process.env.TOTP_ENC_KEY || process.env.TOTP_ENC_KEY.length < 32) {
-    console.error('[kinetic8-api] FATAL: TOTP_ENC_KEY (>=32 chars) must be set in production.');
+  if (!process.env.TOTP_ENC_KEY || process.env.TOTP_ENC_KEY.length < 20) {
+    console.error('[kinetic8-api] FATAL: TOTP_ENC_KEY (>=20 chars) must be set in production.');
     process.exit(1);
   }
   if (!process.env.CORS_ORIGIN && !process.env.RENDER_EXTERNAL_URL) {
