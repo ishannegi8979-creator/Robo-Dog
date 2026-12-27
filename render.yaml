@@ -1,0 +1,27 @@
+# Render Blueprint for KINETIC-8 (Single Web Service: Frontend + API)
+services:
+  - type: web
+    name: kinetic8-quadruped
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: SERVE_STATIC
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TOTP_ENC_KEY
+        generateValue: true
+      - key: TEAM_CODE
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      # To persist SQLite data across redeploys/sleep, attach a Render Disk at /var/data
+      # (Starter plan or higher) and set:
+      # - key: SQLITE_DB_PATH
+      #   value: /var/data/kinetic8.db
