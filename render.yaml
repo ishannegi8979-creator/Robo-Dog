@@ -1,8 +1,9 @@
-# Render Blueprint for KINETIC-8 (Single Web Service: Frontend + API)
+# Render Blueprint for KINETIC-8 (Single Web Service: Frontend + API on Free tier)
 services:
   - type: web
     name: kinetic8-quadruped
     runtime: node
+    plan: free
     buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -19,9 +20,5 @@ services:
         generateValue: true
       - key: TEAM_CODE
         sync: false
-      - key: CORS_ORIGIN
-        sync: false
-      # To persist SQLite data across redeploys/sleep, attach a Render Disk at /var/data
-      # (Starter plan or higher) and set:
-      # - key: SQLITE_DB_PATH
-      #   value: /var/data/kinetic8.db
+      # Optional: set CORS_ORIGIN=https://<your-app>.onrender.com if using a custom domain
+      # (Render's automatic RENDER_EXTERNAL_URL is already allowed by server/index.js)
