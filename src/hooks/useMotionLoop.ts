@@ -49,14 +49,15 @@ export function useMotionLoop(): void {
         }
         liveRobotRef.pose = computeBodyPoseFromAngles(liveRobotRef.angles, config);
       } else if (!estopActive && now >= liveRobotRef.manualOverrideUntil) {
-        const freq = getCycleFrequencyHz(currentMovement, gait, speed);
+        const runSpeed = liveRobotRef.activeSpeed || speed;
+        const freq = getCycleFrequencyHz(currentMovement, gait, runSpeed);
         if (freq > 0) {
           liveRobotRef.gaitPhase = (liveRobotRef.gaitPhase + dt * freq) % 1;
         }
         const evalRes = evaluateMovement(
           currentMovement,
           liveRobotRef.gaitPhase,
-          speed,
+          runSpeed,
           gait,
           config,
           currentMovement === 'stop' ? liveRobotRef.angles : undefined,

@@ -53,6 +53,7 @@ export const liveRobotRef: {
   manualOverrideUntil: number;
   gaitPhase: number;
   activeMovement: MovementCommand;
+  activeSpeed: number;
   isHoldingMove: boolean;
 } = {
   angles: { ...initialAngles },
@@ -61,6 +62,7 @@ export const liveRobotRef: {
   manualOverrideUntil: 0,
   gaitPhase: 0,
   activeMovement: 'stand',
+  activeSpeed: 55,
   isHoldingMove: false,
 };
 
@@ -451,7 +453,11 @@ export const useRobotStore = create<RobotStoreState>((set, get) => ({
     set({ currentMovement: cmd });
   },
   setGait: (gait) => set({ gait }),
-  setSpeed: (speed) => set({ speed: Math.round(Math.min(100, Math.max(10, speed))) }),
+  setSpeed: (speed) => {
+    const safe = Math.round(Math.min(100, Math.max(10, speed)));
+    liveRobotRef.activeSpeed = safe;
+    set({ speed: safe });
+  },
   setSensitivity: (sensitivity) => set({ sensitivity: Math.round(Math.min(100, Math.max(20, sensitivity))) }),
   setHoldToMove: (holdToMove) => {
     try {

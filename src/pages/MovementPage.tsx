@@ -1,16 +1,25 @@
-import React, { Suspense, lazy, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useEffect, useCallback, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Crosshair,
   Hand,
   Music,
+  RotateCcw,
+  Sliders,
   Square,
 } from 'lucide-react';
 import type { GaitMode, MovementCommand } from '@/types/robot';
 import { useRobotStore } from '@/store/useRobotStore';
 import { sendMovementCommand } from '@/hooks/useESP32Socket';
+import {
+  DEFAULT_JOYSTICK_CALIBRATION,
+  loadJoystickCalibration,
+  saveJoystickCalibration,
+  type JoystickCalibration,
+} from '@/lib/joystickConfig';
 import { GlassCard, ModeBadge, SectionHeader } from '@/components/ui/GlassCard';
 import { VirtualJoystick } from '@/components/controls/VirtualJoystick';
 import { EmergencyStopButton } from '@/components/controls/EmergencyStopButton';
@@ -45,12 +54,45 @@ export const MovementPage: React.FC = () => {
   const setKeyboardEnabled = useRobotStore((s) => s.setKeyboardEnabled);
   const estopActive = useRobotStore((s) => s.estopActive);
   const operatingMode = useRobotStore((s) => s.operatingMode);
+  const pushToast = useRobotStore((s) => s.pushToast);
+
+  const [joystickCalib, setJoystickCalib] = useState<JoystickCalibration>(() =>
+    loadJoystickCalibration(),
+  );
+  const [showCalibPanel, setShowCalibPanel] = useState(false);
+  const [activeSpeedDisplay, setActiveSpeedDisplay] = useState<number | null>(null);
+  const liveStickRef = useRef({ x: 0, y: 0 });
+
+  const updateCalib = (patch: Partial<JoystickCalibration>) => {
+    setJoystickCalib((prev) => {
+      const next = { ...prev, ...patch };
+      saveJoystickCalibration(next);
+      return next;
+    });
+  };
 
   const issueMove = useCallback(
-    (cmd: MovementCommand) => {
-      sendMovementCommand(cmd, speed, gait);
+    (cmd: MovementCommand, customSpeed?: number) => {
+      if (customSpeed === undefined) setActiveSpeedDisplay(null);
+      sendMovementCommand(cmd, customSpeed ?? speed, gait);
     },
     [speed, gait],
+  );
+
+  const handleJoystickVector = useCallback(
+    (cmd: MovementCommand | null, effectiveMag: number) => {
+      if (!cmd) {
+        setActiveSpeedDisplay(null);
+        sendMovementCommand('stop', 0, gait);
+        return;
+      }
+      const targetSpeed = joystickCalib.proportionalSpeed
+        ? Math.max(15, Math.round(speed * Math.max(0.2, effectiveMag)))
+        : speed;
+      setActiveSpeedDisplay(targetSpeed);
+      sendMovementCommand(cmd, targetSpeed, gait);
+    },
+    [gait, joystickCalib.proportionalSpeed, speed],
   );
 
   // WASD + Arrow keys listener (safely ignores inputs/textareas)
@@ -120,7 +162,11 @@ export const MovementPage: React.FC = () => {
         action={
           <ModeBadge
             tone={estopActive ? 'danger' : operatingMode === 'hardware' ? 'ok' : 'sim'}
-            label={estopActive ? 'Locked by E-Stop' : `${movementLabel(currentMovement)} · ${speed}%`}
+            label={
+              estopActive
+                ? 'Locked by E-Stop'
+                : `${movementLabel(currentMovement)} · ${activeSpeedDisplay ?? speed}%`
+            }
           />
         }
       />
@@ -184,15 +230,37 @@ export const MovementPage: React.FC = () => {
 
         {/* Right Controls Column */}
         <div className="space-y-5 xl:col-span-5">
-          {/* Joystick + D-pad */}
-          <GlassCard>
+          {/* Calibrated Joystick + D-pad */}
+          <GlassCard className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                  Analog Gimbal &amp; Pad
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCalibPanel((v) => !v)}
+                className={cn(
+                  'glass-subtle inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-medium transition cursor-pointer',
+                  showCalibPanel
+                    ? 'border-[var(--accent-amber)]/60 text-[var(--accent-amber)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                )}
+              >
+                <Sliders className="h-3 w-3" />
+                Calibrate Stick
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 sm:items-center">
               <VirtualJoystick
                 disabled={estopActive}
                 sensitivity={sensitivity}
-                onVectorChange={(cmd) => {
-                  if (cmd) issueMove(cmd);
-                  else sendMovementCommand('stop', 0, gait);
+                calibration={joystickCalib}
+                onVectorChange={handleJoystickVector}
+                onLiveSample={(s) => {
+                  liveStickRef.current = { x: s.x, y: s.y };
                 }}
               />
 
@@ -267,13 +335,173 @@ export const MovementPage: React.FC = () => {
                 </p>
               </div>
             </div>
+
+            {/* Inline Joystick Calibration Drawer */}
+            {showCalibPanel && (
+              <div className="space-y-3 rounded-2xl border border-[var(--glass-border-strong)] bg-black/15 p-3.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tech text-[10px] uppercase tracking-[0.15em] text-[var(--accent-amber)]">
+                    Joystick Calibration
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateCalib({ centerBiasX: 0, centerBiasY: 0 });
+                        pushToast('Joystick centered', 'Center bias reset to (0.00, 0.00).', 'info');
+                      }}
+                      className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] cursor-pointer"
+                    >
+                      <Crosshair className="h-3 w-3" />
+                      Zero Center
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJoystickCalib({ ...DEFAULT_JOYSTICK_CALIBRATION });
+                        saveJoystickCalibration(DEFAULT_JOYSTICK_CALIBRATION);
+                        pushToast('Calibration reset', 'Restored default joystick tuning.', 'info');
+                      }}
+                      className="glass-subtle inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">Deadzone Radius</span>
+                    <span className="font-mono-tech font-semibold text-[var(--accent-amber)]">
+                      {joystickCalib.deadzonePct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={45}
+                    value={joystickCalib.deadzonePct}
+                    onChange={(e) => updateCalib({ deadzonePct: Number(e.target.value) })}
+                    style={
+                      {
+                        '--slider-pct': `${((joystickCalib.deadzonePct - 10) / 35) * 100}%`,
+                      } as React.CSSProperties
+                    }
+                    className="robotics-slider"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[10px]">
+                      <span className="text-[var(--text-muted)]">Center Bias X</span>
+                      <span className="font-mono-tech">{joystickCalib.centerBiasX.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.15}
+                      max={0.15}
+                      step={0.01}
+                      value={joystickCalib.centerBiasX}
+                      onChange={(e) => updateCalib({ centerBiasX: Number(e.target.value) })}
+                      style={
+                        {
+                          '--slider-pct': `${((joystickCalib.centerBiasX + 0.15) / 0.3) * 100}%`,
+                        } as React.CSSProperties
+                      }
+                      className="robotics-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[10px]">
+                      <span className="text-[var(--text-muted)]">Center Bias Y</span>
+                      <span className="font-mono-tech">{joystickCalib.centerBiasY.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.15}
+                      max={0.15}
+                      step={0.01}
+                      value={joystickCalib.centerBiasY}
+                      onChange={(e) => updateCalib({ centerBiasY: Number(e.target.value) })}
+                      style={
+                        {
+                          '--slider-pct': `${((joystickCalib.centerBiasY + 0.15) / 0.3) * 100}%`,
+                        } as React.CSSProperties
+                      }
+                      className="robotics-slider"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(['expo', 'linear'] as const).map((curve) => (
+                    <button
+                      key={curve}
+                      type="button"
+                      onClick={() => updateCalib({ curve })}
+                      className={cn(
+                        'glass-subtle rounded-xl py-1.5 text-[11px] font-medium capitalize cursor-pointer',
+                        joystickCalib.curve === curve
+                          ? 'border-[var(--accent-amber)]/60 text-[var(--accent-amber)]'
+                          : 'text-[var(--text-secondary)]',
+                      )}
+                    >
+                      {curve === 'expo' ? 'Precision Expo' : 'Linear Curve'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCalib({ proportionalSpeed: !joystickCalib.proportionalSpeed })
+                    }
+                    className={cn(
+                      'glass-subtle rounded-xl px-2 py-1.5 text-[10px] font-medium cursor-pointer',
+                      joystickCalib.proportionalSpeed
+                        ? 'border-[var(--accent-amber)]/50 text-[var(--accent-amber)]'
+                        : 'text-[var(--text-secondary)]',
+                    )}
+                  >
+                    Analog Throttle: {joystickCalib.proportionalSpeed ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateCalib({ invertY: !joystickCalib.invertY })}
+                    className={cn(
+                      'glass-subtle rounded-xl px-2 py-1.5 text-[10px] font-medium cursor-pointer',
+                      joystickCalib.invertY
+                        ? 'border-[var(--accent-amber)]/50 text-[var(--accent-amber)]'
+                        : 'text-[var(--text-secondary)]',
+                    )}
+                  >
+                    Invert Y: {joystickCalib.invertY ? 'YES' : 'NO'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateCalib({ invertX: !joystickCalib.invertX })}
+                    className={cn(
+                      'glass-subtle rounded-xl px-2 py-1.5 text-[10px] font-medium cursor-pointer',
+                      joystickCalib.invertX
+                        ? 'border-[var(--accent-amber)]/50 text-[var(--accent-amber)]'
+                        : 'text-[var(--text-secondary)]',
+                    )}
+                  >
+                    Invert X: {joystickCalib.invertX ? 'YES' : 'NO'}
+                  </button>
+                </div>
+              </div>
+            )}
           </GlassCard>
 
           {/* Speed, Sensitivity & Gait settings */}
           <GlassCard className="space-y-4">
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[var(--text-secondary)]">Movement Speed</span>
+                <span className="font-medium text-[var(--text-secondary)]">Max Speed</span>
                 <span className="font-mono-tech font-semibold text-[var(--accent-amber)]">{speed}%</span>
               </div>
               <input

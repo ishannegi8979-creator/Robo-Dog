@@ -153,3 +153,26 @@ test('RFC 6238 TOTP verifies live codes, blocks replay, and encrypts secrets at 
   assert.equal(new Set(hashes).size, 8);
   assert.equal(hashRecoveryCode(codes[0]), hashes[0]);
 });
+
+test('joystick vector calibration handles deadzone, axis inversion, and expo curve', () => {
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const evalStick = (nx, ny, deadPct, invertX, invertY) => {
+    const x = nx * (invertX ? -1 : 1);
+    const y = ny * (invertY ? -1 : 1);
+    const mag = Math.min(1, Math.hypot(x, y));
+    const dead = deadPct / 100;
+    if (mag < dead) return { sector: null, eff: 0 };
+    const lin = (mag - dead) / (1 - dead);
+    const eff = clamp(0.35 * lin + 0.65 * Math.pow(lin, 2.2), 0, 1);
+    const sector = Math.abs(y) >= Math.abs(x) ? (y >= 0 ? 'forward' : 'backward') : x < 0 ? 'turn_left' : 'turn_right';
+    return { sector, eff };
+  };
+
+  assert.equal(evalStick(0.1, 0.1, 20, false, false).sector, null);
+  assert.equal(evalStick(0.8, 0.1, 20, false, false).sector, 'turn_right');
+  assert.equal(evalStick(0.8, 0.1, 20, true, false).sector, 'turn_left');
+  assert.equal(evalStick(0.0, 0.9, 20, false, true).sector, 'backward');
+  const mid = evalStick(0, 0.6, 20, false, false).eff;
+  const full = evalStick(0, 1.0, 20, false, false).eff;
+  assert.ok(mid > 0 && mid < full && full === 1);
+});

@@ -14,7 +14,7 @@ import {
   parseServerMessage,
   validateWsUrl,
 } from '@/lib/protocol';
-import { useRobotStore } from '@/store/useRobotStore';
+import { liveRobotRef, useRobotStore } from '@/store/useRobotStore';
 
 interface PendingCommand {
   seq: number;
@@ -396,6 +396,7 @@ export function sendMovementCommand(command: MovementCommand, speed?: number, ga
   }
   const useSpeed = speed ?? s.speed;
   const useGait = gait ?? s.gait;
+  liveRobotRef.activeSpeed = useSpeed;
   s.setCurrentMovement(command);
 
   const seq = nextSeq();
