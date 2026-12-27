@@ -4,7 +4,7 @@ services:
     name: kinetic8-quadruped
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && NODE_OPTIONS="--max-old-space-size=448" npm run build
+    buildCommand: npm install --include=dev && NODE_OPTIONS="--max-old-space-size=352" npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

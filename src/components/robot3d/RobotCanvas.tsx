@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, Component, type ErrorInfo, type ReactNode } from 'react';
 import * as THREE from 'three';
+import { OrbitControls as ThreeOrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { CameraPreset } from '@/types/robot';
 import { useRobotStore } from '@/store/useRobotStore';
 import { useThemeStore } from '@/store/useThemeStore';
@@ -16,15 +15,94 @@ const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; targ
   top: { pos: [0.05, 8.4, 0.35], target: [0, 0.75, 0.15] },
 };
 
+/**
+ * Generates an offline procedural studio PMREM environment map directly with Three.js,
+ * eliminating heavy external HDR/drei dependencies while giving realistic metallic reflections.
+ */
+const StudioEnvironment: React.FC<{ isDark: boolean }> = ({ isDark }) => {
+  const { gl, scene } = useThree();
+
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(isDark ? '#12100d' : '#efe7da');
+
+    // Warm overhead softbox
+    const topPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, 5),
+      new THREE.MeshBasicMaterial({ color: isDark ? '#fff0d6' : '#fffaf0', side: THREE.DoubleSide }),
+    );
+    topPanel.position.set(0, 6, 3);
+    topPanel.rotation.x = Math.PI / 2.4;
+    envScene.add(topPanel);
+
+    // Champagne rim light
+    const rimPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 6),
+      new THREE.MeshBasicMaterial({ color: '#e0c092', side: THREE.DoubleSide }),
+    );
+    rimPanel.position.set(-6, 3, -3);
+    rimPanel.lookAt(0, 0, 0);
+    envScene.add(rimPanel);
+
+    // Warm amber side fill
+    const fillPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(7, 6),
+      new THREE.MeshBasicMaterial({ color: isDark ? '#c98e40' : '#f4e6ce', side: THREE.DoubleSide }),
+    );
+    fillPanel.position.set(6, 2, 2);
+    fillPanel.lookAt(0, 0, 0);
+    envScene.add(fillPanel);
+
+    const rt = pmrem.fromScene(envScene, 0.04);
+    scene.environment = rt.texture;
+    if ('environmentIntensity' in scene) {
+      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = isDark ? 0.65 : 0.78;
+    }
+
+    return () => {
+      scene.environment = null;
+      rt.dispose();
+      pmrem.dispose();
+      topPanel.geometry.dispose();
+      (topPanel.material as THREE.Material).dispose();
+      rimPanel.geometry.dispose();
+      (rimPanel.material as THREE.Material).dispose();
+      fillPanel.geometry.dispose();
+      (fillPanel.material as THREE.Material).dispose();
+    };
+  }, [gl, scene, isDark]);
+
+  return null;
+};
+
 const CameraRig: React.FC<{
   preset: CameraPreset;
   resetTick: number;
-  controlsRef: React.RefObject<OrbitControlsImpl | null>;
-}> = ({ preset, resetTick, controlsRef }) => {
-  const { camera } = useThree();
+}> = ({ preset, resetTick }) => {
+  const { camera, gl } = useThree();
+  const controlsRef = useRef<ThreeOrbitControls | null>(null);
   const animatingRef = useRef(false);
   const goalPos = useRef(new THREE.Vector3(...CAMERA_PRESETS[preset].pos));
   const goalTarget = useRef(new THREE.Vector3(...CAMERA_PRESETS[preset].target));
+
+  useEffect(() => {
+    const controls = new ThreeOrbitControls(camera, gl.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 1.6;
+    controls.maxDistance = 9.5;
+    controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    controls.target.set(...CAMERA_PRESETS[preset].target);
+    controls.update();
+    controlsRef.current = controls;
+    return () => {
+      controls.dispose();
+      controlsRef.current = null;
+    };
+  }, [camera, gl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const p = CAMERA_PRESETS[preset];
@@ -34,14 +112,17 @@ const CameraRig: React.FC<{
   }, [preset, resetTick]);
 
   useFrame((_, delta) => {
-    if (!animatingRef.current || !controlsRef.current) return;
-    const t = 1 - Math.exp(-Math.min(delta, 0.05) * 6.5);
-    camera.position.lerp(goalPos.current, t);
-    controlsRef.current.target.lerp(goalTarget.current, t);
-    controlsRef.current.update();
-    if (camera.position.distanceTo(goalPos.current) < 0.02) {
-      animatingRef.current = false;
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (animatingRef.current) {
+      const t = 1 - Math.exp(-Math.min(delta, 0.05) * 6.5);
+      camera.position.lerp(goalPos.current, t);
+      controls.target.lerp(goalTarget.current, t);
+      if (camera.position.distanceTo(goalPos.current) < 0.02) {
+        animatingRef.current = false;
+      }
     }
+    controls.update();
   });
 
   return null;
@@ -92,7 +173,6 @@ export const RobotCanvas: React.FC<RobotCanvasProps> = ({
   overridePreset,
   className = '',
 }) => {
-  const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const theme = useThemeStore((s) => s.theme);
   const config = useRobotStore((s) => s.config);
   const selectedJoint = useRobotStore((s) => s.selectedJoint);
@@ -125,33 +205,7 @@ export const RobotCanvas: React.FC<RobotCanvasProps> = ({
           }}
           onPointerMissed={() => setSelectedJoint(null)}
         >
-          {/* Offline-safe procedural studio environment (zero external HDR network fetches) */}
-          <Environment resolution={256} frames={1} environmentIntensity={isDark ? 0.65 : 0.78}>
-            <Lightformer
-              form="rect"
-              intensity={isDark ? 2.6 : 2.2}
-              color="#fff4e0"
-              scale={[10, 4, 1]}
-              position={[0, 6, 4]}
-              rotation={[Math.PI / 3, 0, 0]}
-            />
-            <Lightformer
-              form="ring"
-              intensity={isDark ? 1.4 : 1.1}
-              color="#e0c092"
-              scale={6}
-              position={[-6, 3, -3]}
-              rotation={[0, Math.PI / 3, 0]}
-            />
-            <Lightformer
-              form="rect"
-              intensity={isDark ? 0.9 : 1.2}
-              color={isDark ? '#c98e40' : '#f4e6ce'}
-              scale={[6, 6, 1]}
-              position={[6, 2, 2]}
-              rotation={[0, -Math.PI / 2, 0]}
-            />
-          </Environment>
+          <StudioEnvironment isDark={isDark} />
 
           {/* Calibrated 3-point warm studio lighting */}
           <ambientLight intensity={isDark ? 0.34 : 0.58} color="#f9f2e4" />
@@ -165,7 +219,7 @@ export const RobotCanvas: React.FC<RobotCanvasProps> = ({
             intensity={isDark ? 2.15 : 1.85}
             color="#fff3dc"
             castShadow
-            shadow-mapSize={[2048, 2048]}
+            shadow-mapSize={[1024, 1024]}
             shadow-camera-left={-3.6}
             shadow-camera-right={3.6}
             shadow-camera-top={3.6}
@@ -196,44 +250,29 @@ export const RobotCanvas: React.FC<RobotCanvasProps> = ({
             />
           )}
 
-          {/* Ground Grid & Soft Contact Shadows */}
+          {/* Ground Grid & Real-Time Cast Shadow Floor */}
           {showGrid && (
-            <Grid
-              position={[0, 0.002, 0]}
-              args={[18, 18]}
-              cellSize={0.5}
-              cellThickness={0.5}
-              cellColor={isDark ? '#3a342c' : '#c4b197'}
-              sectionSize={2.0}
-              sectionThickness={1.0}
-              sectionColor={isDark ? '#a87c45' : '#967144'}
-              fadeDistance={16}
-              fadeStrength={1.6}
-              infiniteGrid
-            />
+            <group position={[0, 0.002, 0]}>
+              <gridHelper
+                args={[24, 48, isDark ? '#4a3d2b' : '#b8a080', isDark ? '#27231e' : '#ddd1be']}
+              />
+              <gridHelper
+                position={[0, 0.001, 0]}
+                args={[24, 12, isDark ? '#9c733d' : '#967144', isDark ? '#6f5330' : '#bfa786']}
+              />
+            </group>
           )}
 
-          <ContactShadows
-            position={[0, 0.001, 0]}
-            opacity={isDark ? 0.55 : 0.34}
-            scale={7}
-            blur={2.1}
-            far={3.2}
-            color={isDark ? '#050506' : '#4a3a26'}
-          />
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]} receiveShadow>
+            <planeGeometry args={[14, 14]} />
+            <shadowMaterial
+              transparent
+              opacity={isDark ? 0.42 : 0.24}
+              color={isDark ? '#050506' : '#4a3a26'}
+            />
+          </mesh>
 
-          <OrbitControls
-            ref={controlsRef}
-            makeDefault
-            enableDamping
-            dampingFactor={0.07}
-            minDistance={1.6}
-            maxDistance={9.5}
-            maxPolarAngle={Math.PI / 2 - 0.03}
-            target={CAMERA_PRESETS[activePreset].target}
-          />
-
-          <CameraRig preset={activePreset} resetTick={cameraResetTick} controlsRef={controlsRef} />
+          <CameraRig preset={activePreset} resetTick={cameraResetTick} />
         </Canvas>
       </CanvasErrorBoundary>
     </div>
